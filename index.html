@@ -1,0 +1,147 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Five-bar Cell Pro</title><meta name="description" content="Browser digital twin of a five-bar (2R-2R) pick-and-place cell built from FabKit components, with IK, cycle what-if and tests.">
+<style>
+:root{--bg:#f6f4f2;--panel:#fff;--ink:#221a16;--muted:#62574f;--line:#e0d8d1;--accent:#b0570f;--good:#2a8a3e;--bad:#c8312b}
+@media(prefers-color-scheme:dark){:root{--bg:#151210;--panel:#1d1916;--ink:#ece6e1;--muted:#b3a89f;--line:#3a322c;--accent:#f0a050}}
+body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;gap:12px;align-items:baseline;padding:10px 16px;border-bottom:1px solid var(--line)}
+header h1{font-size:18px;margin:0}header p{margin:0;color:var(--muted);font-size:13px}
+main{display:grid;grid-template-columns:1fr 300px;height:calc(100vh - 52px)}
+#stage{position:relative}#view{width:100%;height:100%;display:block}
+aside{overflow:auto;padding:14px;border-left:1px solid var(--line);background:var(--panel)}
+button,input{font:inherit}button{cursor:pointer;padding:6px 12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+.kv{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dashed var(--line);font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px solid var(--line);padding:4px;text-align:left}
+#hud{position:absolute;left:12px;top:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-family:ui-monospace,monospace;font-size:12px}
+#hud b{color:var(--accent)}
+</style></head><body>
+<header><h1>Five-bar Cell Pro</h1><p>FabKit 2R–2R pick-and-place · L₁=160 mm · L₂=220 mm · A=±80 mm</p></header>
+<main><div id="stage"><canvas id="view"></canvas><div id="hud">t = <b id="t">0.00 s</b> · q₁ = <b id="q1">—</b> · q₂ = <b id="q2">—</b> · grip = <b id="grip">open</b></div></div>
+<aside>
+<h2>Controls</h2>
+<button id="play" class="primary">▶ Run cycle</button> <button id="reset">Reset</button>
+<p>Belt index (s) <input id="index" type="range" min="0.35" max="2.8" step="0.05" value="0.7" style="width:140px"> <span id="indexVal">0.70</span></p>
+<p>Forecast cycle: <b id="forecast">—</b></p>
+<h2>Status</h2><div id="status"></div>
+<h2>FabKit components (fabkit.dev/components)</h2>
+<table id="fk"></table>
+<p style="font-size:12px;color:var(--muted)">Geometry mirrors the reference assembly: base 400×240×12, frame 40×40×300, feet 120×120, pose E=(0, 235).</p>
+</aside></main>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/"}}</script>
+<script type="module">
+// @@logic-start (pure, no DOM/three: tests/run.mjs extracts this block)
+// Five-bar (2R-2R) planar pick-and-place. Geometry from the reference assembly:
+// base A1/A2 = -/+80 mm, proximal L1 = 160 mm, distal L2 = 220 mm.
+// Pose q1 = 131.94 deg, q2 = 48.06 deg places the effector at E = (0, 235) mm.
+const RB = { A: [[-80, 0], [80, 0]], L1: 160, L2: 220, home: [0, 235], zTop: 327, stroke: 90 };
+const PICK = [-140, -110];
+const TRAY = { cx: 180, cy: 60, dx: 45, dy: 44, cols: 3, rows: 2 }; // nests >= 66 mm from A2 (|L1-L2| = 60)
+const CELL = { name: "Five-bar cell pro", parts: 6, dwell: 0.25, move: 1.1, lift: 0.45, index: 0.70 };
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, u) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+function ik(P, sign = 1) { // elbow-up branch (home pose)
+  const qs = [];
+  for (let i = 0; i < 2; i++) {
+    const dx = P[0] - RB.A[i][0], dy = P[1] - RB.A[i][1];
+    const r = Math.hypot(dx, dy);
+    if (r > RB.L1 + RB.L2 || r < Math.abs(RB.L1 - RB.L2) || r === 0) return null;
+    qs.push(Math.atan2(dy, dx) + (i === 0 ? sign : -sign) * Math.acos(clamp((r * r + RB.L1 * RB.L1 - RB.L2 * RB.L2) / (2 * RB.L1 * r), -1, 1)));
+  }
+  return qs;
+}
+function fkE(q) { // elbows B, effector E = upper intersection of distal circles
+  const B = q.map((a, i) => [RB.A[i][0] + RB.L1 * Math.cos(a), RB.A[i][1] + RB.L1 * Math.sin(a)]);
+  const d = Math.hypot(B[1][0] - B[0][0], B[1][1] - B[0][1]);
+  if (d > 2 * RB.L2 || d === 0) return { B, E: null };
+  const h = Math.sqrt(Math.max(0, RB.L2 * RB.L2 - (d / 2) ** 2));
+  const mx = (B[0][0] + B[1][0]) / 2, my = (B[0][1] + B[1][1]) / 2;
+  const ux = (B[1][0] - B[0][0]) / d, uy = (B[1][1] - B[0][1]) / d;
+  return { B, E: [mx - h * uy, my + h * ux] };
+}
+const qHome = ik(RB.home);
+function rebuild(index) {
+  const parts = [], segs = []; let t = 0.3 + index; // belt must index a part into the pick position first
+  for (let k = 0; k < CELL.parts; k++) {
+    const nest = [TRAY.cx + (k % TRAY.cols - 1) * TRAY.dx, TRAY.cy + (Math.floor(k / TRAY.cols) - 0.5) * TRAY.dy];
+    let from = k === 0 ? RB.home : parts[k - 1].track.at(-1).to;
+    // Via points keep the straight segments outside the |L1-L2| = 60 mm dead zones around A1/A2.
+    for (const [to, act, dur] of [[[-140, 160], "pick", CELL.move], [PICK, "pick", CELL.move], [PICK, "grip", CELL.dwell], [[PICK[0], PICK[1] + 40], "lift", CELL.lift], [[-140, 160], "place", CELL.move], [[0, 160], "place", CELL.move], [nest, "place", CELL.move], [nest, "release", CELL.dwell], [[140, 170], "home", CELL.move], [RB.home, "home", CELL.move]]) {
+      segs.push({ k, from, to, act, t0: t, t1: t + dur }); from = to; t += dur;
+    }
+    parts.push({ k, nest, track: segs.filter((s) => s.k === k) });
+  }
+  const DURATION = t + 0.3, samples = [];
+  for (let s = 0; s <= Math.round(DURATION * 10); s++) {
+    const tt = s / 10, seg = segs.find((v) => tt >= v.t0 && tt <= v.t1);
+    const P = seg ? lerp(seg.from, seg.to, (tt - seg.t0) / (seg.t1 - seg.t0)) : RB.home;
+    const q = ik(P); const e = q ? fkE(q) : { E: null };
+    samples.push({ t: tt, q, E: e.E, err: e.E ? Math.hypot(e.E[0] - P[0], e.E[1] - P[1]) : Infinity });
+  }
+  return { index, parts, segs, samples, DURATION, ikFail: samples.filter((s) => !s.q).length, maxErr: Math.max(...samples.map((s) => s.err || 0)) };
+}
+const cycleFor = (index) => rebuild(index);
+const current = () => rebuild(CELL.index);
+// @@logic-end
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+const $ = (id) => document.getElementById(id);
+const mm = 0.001; // model units are mm, scene in metres
+const mat = (c, r = 0.6, m = 0.2) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+const box = (w, h, d, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w * mm, h * mm, d * mm), m); o.position.set(x * mm, y * mm, z * mm); return o; };
+const cyl = (dia, h, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(dia / 2 * mm, dia / 2 * mm, h * mm, 24), m); o.position.set(x * mm, y * mm, z * mm); return o; };
+const renderer = new THREE.WebGLRenderer({ canvas: $("view"), antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0xece8e4);
+const camera = new THREE.PerspectiveCamera(45, 1, 1, 5000); camera.position.set(420, -520, 460);
+new OrbitControls(camera, renderer.domElement).target.set(0, 0, 160);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7a6e, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(300, -200, 600); scene.add(sun);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), mat(0xcfc8c0, 0.95, 0)); floor.rotation.x = -Math.PI / 2; scene.add(floor);
+// Frame (kit_extrude_profile 40x40, legs 300 mm) + feet (kit_levelling_foot pads 120x120)
+const alu = mat(0xb9c0c6, 0.4, 0.7), dark = mat(0x3a3f44, 0.6, 0.4), orange = mat(0xe07a1f, 0.5, 0.3), green = mat(0x2e9e6b, 0.5, 0.3), blue = mat(0x2f6fd0, 0.5, 0.3);
+for (const [x, y] of [[-170, -90], [170, -90], [-170, 90], [170, 90]]) { scene.add(box(120, 120, 12, dark, x, y, 6)); scene.add(box(40, 40, 300, alu, x, y, 162)); }
+scene.add(box(400, 240, 12, alu, 0, 0, 318)); // base plate P01, top z=324
+// Belt (infeed, y=-110) and tray
+const belt = box(420, 60, 18, mat(0x555b61, 0.8, 0.1), -40, -110, 333); scene.add(belt);
+scene.add(box(190, 130, 16, mat(0x7a6a55, 0.8, 0.1), TRAY.cx, TRAY.cy, 332));
+for (let r = 0; r < TRAY.rows; r++) for (let c = 0; c < TRAY.cols; c++) scene.add(cyl(34, 8, mat(0xd8cfc2), TRAY.cx + (c - 1) * TRAY.dx, TRAY.cy + (r - 0.5) * TRAY.dy, 344));
+// Drives: nema_stepper_motor n17 + kit_planetary_gearbox f42 at A1/A2
+const motors = RB.A.map(([x]) => { const g = new THREE.Group(); g.add(cyl(42, 34, dark, 0, 0, 341)); g.add(cyl(60, 20, alu, 0, 0, 368)); g.position.set(x * mm, 0, 0); scene.add(g); return g; });
+// Links (kit_plate_profile plates), rebuilt as cylinders between joint points each frame
+function link(a, b, dia, m, z) { const o = cyl(dia, 1, m); const A = new THREE.Vector3(a[0] * mm, a[1] * mm, z * mm), B = new THREE.Vector3(b[0] * mm, b[1] * mm, z * mm); o.scale.set(1, A.distanceTo(B), 1); o.position.copy(A).lerp(B, 0.5); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize()); scene.add(o); return o; }
+const links = []; const pins = [];
+const parts3d = []; for (let k = 0; k < 6; k++) { const p = cyl(28, 14, orange, -230, PICK[1], 350); p.visible = false; scene.add(p); parts3d.push(p); }
+const gripper = new THREE.Group(); gripper.add(box(30, 16, 26, blue, 0, 0, 0)); gripper.add(cyl(30, 14, mat(0x222222, 0.9, 0), 0, 0, -20)); scene.add(gripper);
+scene.add(box(50, 30, 30, dark, 210, 110, 339)); // kit_plc_rack (side cabinet on plate)
+function pose(q, t) {
+  const { B, E } = fkE(q); if (!E) return;
+  links.forEach((o) => scene.remove(o)); links.length = 0;
+  pins.forEach((o) => scene.remove(o)); pins.length = 0;
+  links.push(link(RB.A[0], B[0], 12, blue, 340), link(RB.A[1], B[1], 12, blue, 340), link(B[0], E, 10, green, 352), link(B[1], E, 10, green, 352));
+  for (const p of [...RB.A, ...B, E]) pins.push(cyl(8, 40, mat(0xdddddd, 0.3, 0.9), p[0], p[1], 352));
+  gripper.position.set(E[0] * mm, E[1] * mm, (RB.zTop - RB.stroke + 0) * mm);
+  parts3d.forEach((p, k) => { const s = M.parts[k]; if (!s) return; const placed = t >= s.track.at(-1).t1; const held = t >= s.track[1].t0 && t <= s.track[4].t1; p.visible = true; p.position.set((held ? E[0] : placed ? s.nest[0] : -230 + ((t * 30) % 90)) * mm, (held ? E[1] : placed ? s.nest[1] : PICK[1]) * mm, 350 * mm); });
+  $("q1").textContent = (q[0] * 180 / Math.PI).toFixed(1) + "°"; $("q2").textContent = (q[1] * 180 / Math.PI).toFixed(1) + "°";
+  $("grip").textContent = M.segs.some((s) => t >= s.t0 && t <= s.t1 && (s.act === "grip" || s.act === "place")) ? "closed" : "open";
+}
+const FK = [
+  ["nema_stepper_motor", "Stepper motor NEMA 17 (small)", "×2, A₁/A₂"], ["kit_planetary_gearbox", "Planetary gearbox f42 (small)", "×2"],
+  ["kit_extrude_profile", "Extruded profile 40×40, L=300", "frame ×4"], ["kit_levelling_foot", "Levelling foot, pad Ø60", "×4"],
+  ["kit_pneumatic_gripper_parallel", "Parallel gripper size16 (small)", "×1"], ["kit_vacuum_cup", "Vacuum cup d30 (small)", "×1"],
+  ["kit_plate_profile", "Plate profile t=8", "proximal/distal links"], ["kit_pin", "Pin r=4 (default)", "×5 joints"],
+  ["kit_plc_rack", "PLC rack, 8 slots (default)", "×1"], ["kit_inductive_proximity_sensor", "Proximity sensor M12", "HOME/LIM ×2"],
+  ["kit_photoelectric_sensor_limit_switch", "Photoelectric sensor", "belt pick ×1"], ["kit_socket_cap_screw", "Socket cap screw M6", "fasteners"]];
+$("fk").innerHTML = FK.map((r) => `<tr><td><code>${r[0]}</code></td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join("");
+let M = rebuild(0.7), playing = false, elapsed = 0;
+function render() { const w = $("stage").clientWidth, h = $("stage").clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.render(scene, camera); }
+function tick() { requestAnimationFrame(tick); if (playing) { elapsed = (elapsed + 1 / 60) % (M.DURATION + 1); } const s = M.samples.find((x) => elapsed >= x.t) || M.samples.at(-1); if (s?.q) pose(s.q, elapsed); $("t").textContent = elapsed.toFixed(2) + " s"; render(); }
+$("play").onclick = () => { playing = !playing; $("play").textContent = playing ? "⏸ Pause" : "▶ Run cycle"; };
+$("reset").onclick = () => { elapsed = 0; playing = false; $("play").textContent = "▶ Run cycle"; };
+$("index").oninput = (e) => { const v = +e.target.value; $("indexVal").textContent = v.toFixed(2); const f = cycleFor(v); $("forecast").textContent = f.DURATION.toFixed(2) + " s · " + f.parts.length + " parts · IK fails: " + f.ikFail; M = f; elapsed = 0; };
+$("index").dispatchEvent(new Event("input"));
+$("status").innerHTML = `<div class="kv"><span>Duration</span><b id="stDur"></b></div><div class="kv"><span>IK fails / samples</span><b id="stIk"></b></div><div class="kv"><span>Max FK(IK) error</span><b id="stErr"></b></div><div class="kv"><span>Home q₁/q₂</span><b>${(qHome[0] * 180 / Math.PI).toFixed(1)}° / ${(qHome[1] * 180 / Math.PI).toFixed(1)}°</b></div>`;
+setInterval(() => { $("stDur").textContent = M.DURATION.toFixed(2) + " s"; $("stIk").textContent = M.ikFail + " / " + M.samples.length; $("stErr").textContent = M.maxErr.toExponential(2) + " mm"; }, 200);
+tick();
+</script>
+</body></html>
