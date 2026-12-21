@@ -24,7 +24,7 @@ for (let r = 0; r < TRAY.rows; r++) for (let c = 0; c < TRAY.cols; c++) scene.ad
 // Drives: nema_stepper_motor n17 + kit_planetary_gearbox f42 at A1/A2
 const motors = RB.A.map(([x]) => { const g = new THREE.Group(); g.add(cyl(42, 34, dark, 0, 0, 341)); g.add(cyl(60, 20, alu, 0, 0, 368)); g.position.set(x * mm, 0, 0); scene.add(g); return g; });
 // Links (kit_plate_profile plates), rebuilt as cylinders between joint points each frame
-function link(a, b, dia, m, z) { const o = cyl(dia, 1, m); const A = new THREE.Vector3(a[0] * mm, a[1] * mm, z * mm), B = new THREE.Vector3(b[0] * mm, b[1] * mm, z * mm); o.scale.set(1, A.distanceTo(B), 1); o.position.copy(A).lerp(B, 0.5); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize()); scene.add(o); return o; }
+function link(a, b, dia, m, z) { const o = cyl(dia, 1, m); const A = new THREE.Vector3(a[0] * mm, a[1] * mm, z * mm), B = new THREE.Vector3(b[0] * mm, b[1] * mm, z * mm); o.scale.set(1, A.distanceTo(B) / mm, 1); o.position.copy(A).lerp(B, 0.5); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize()); scene.add(o); return o; }
 const links = []; const pins = [];
 const parts3d = []; for (let k = 0; k < 6; k++) { const p = cyl(28, 14, orange, -230, PICK[1], 350); p.visible = false; scene.add(p); parts3d.push(p); }
 const gripper = new THREE.Group(); gripper.add(box(30, 16, 26, blue, 0, 0, 0)); gripper.add(cyl(30, 14, mat(0x222222, 0.9, 0), 0, 0, -20)); scene.add(gripper);

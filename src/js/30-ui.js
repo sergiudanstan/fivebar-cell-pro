@@ -8,7 +8,7 @@ const FK = [
 $("fk").innerHTML = FK.map((r) => `<tr><td><code>${r[0]}</code></td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join("");
 let M = rebuild(0.7), playing = false, elapsed = 0;
 function render() { const w = $("stage").clientWidth, h = $("stage").clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.render(scene, camera); }
-function tick() { requestAnimationFrame(tick); if (playing) { elapsed = (elapsed + 1 / 60) % (M.DURATION + 1); } const s = M.samples.find((x) => elapsed >= x.t) || M.samples.at(-1); if (s?.q) pose(s.q, elapsed); $("t").textContent = elapsed.toFixed(2) + " s"; render(); }
+function tick() { requestAnimationFrame(tick); if (playing) { elapsed = (elapsed + 1 / 60) % (M.DURATION + 1); } const s = [...M.samples].reverse().find((x) => elapsed >= x.t) || M.samples.at(-1); if (s?.q) pose(s.q, elapsed); $("t").textContent = elapsed.toFixed(2) + " s"; render(); }
 $("play").onclick = () => { playing = !playing; $("play").textContent = playing ? "⏸ Pause" : "▶ Run cycle"; };
 $("reset").onclick = () => { elapsed = 0; playing = false; $("play").textContent = "▶ Run cycle"; };
 $("index").oninput = (e) => { const v = +e.target.value; $("indexVal").textContent = v.toFixed(2); const f = cycleFor(v); $("forecast").textContent = f.DURATION.toFixed(2) + " s · " + f.parts.length + " parts · IK fails: " + f.ikFail; M = f; elapsed = 0; };
