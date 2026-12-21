@@ -93,11 +93,11 @@ const cyl = (dia, h, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(new T
 const renderer = new THREE.WebGLRenderer({ canvas: $("view"), antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0xece8e4);
-const camera = new THREE.PerspectiveCamera(45, 1, 1, 5000); camera.position.set(420, -520, 460);
-new OrbitControls(camera, renderer.domElement).target.set(0, 0, 160);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 10); camera.position.set(680 * mm, -830 * mm, 720 * mm);
+new OrbitControls(camera, renderer.domElement).target.set(0, 0, 170 * mm);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7a6e, 1.1));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(300, -200, 600); scene.add(sun);
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), mat(0xcfc8c0, 0.95, 0)); floor.rotation.x = -Math.PI / 2; scene.add(floor);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), mat(0xcfc8c0, 0.95, 0)); scene.add(floor); // PlaneGeometry already lies in XY, facing +Z (our up axis)
 // Frame (kit_extrude_profile 40x40, legs 300 mm) + feet (kit_levelling_foot pads 120x120)
 const alu = mat(0xb9c0c6, 0.4, 0.7), dark = mat(0x3a3f44, 0.6, 0.4), orange = mat(0xe07a1f, 0.5, 0.3), green = mat(0x2e9e6b, 0.5, 0.3), blue = mat(0x2f6fd0, 0.5, 0.3);
 for (const [x, y] of [[-170, -90], [170, -90], [-170, 90], [170, 90]]) { scene.add(box(120, 120, 12, dark, x, y, 6)); scene.add(box(40, 40, 300, alu, x, y, 162)); }
